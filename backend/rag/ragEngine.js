@@ -1,7 +1,7 @@
-import { createRequire } from "module";
-const require = createRequire(import.meta.url);
 import fs from "fs";
 import path from "path";
+import { PDFParse } from "pdf-parse";
+import mammoth from "mammoth";
 
 const documentStore = new Map();
 
@@ -14,13 +14,19 @@ async function extractText(filePath, mimetype) {
 
   if (mimetype === "application/pdf" || ext === ".pdf") {
     try {
-      const { PDFParse } = require("pdf-parse");
       const buffer = fs.readFileSync(filePath);
+      // pdf-parse v2 API: create parser with data, then call getText()
       const parser = new PDFParse({ data: buffer });
       const result = await parser.getText();
-      return result.text;
+      const extractedText = result.text || "";
+      console.log(`[RAG] PDF extracted ${extractedText.length} chars, ${result.numpages} pages from ${path.basename(filePath)}`);
+      if (extractedText.length < 50) {
+        console.warn(`[RAG] Warning: PDF extraction yielded very short text (${extractedText.length} chars)`);
+      }
+      return extractedText;
     } catch (err) {
       console.error("PDF parse error:", err.message);
+      console.error("Full error:", err);
       return "";
     }
   }
@@ -30,7 +36,6 @@ async function extractText(filePath, mimetype) {
     mimetype === "application/msword" ||
     ext === ".docx" || ext === ".doc"
   ) {
-    const mammoth = require("mammoth");
     const result = await mammoth.extractRawText({ path: filePath });
     return result.value;
   }
@@ -66,9 +71,20 @@ function retrieveTopChunks(query, chunks, topK = 4) {
 
 export async function ingestDocument(userId, filePath, mimetype, filename) {
   const text = await extractText(filePath, mimetype);
+  console.log(`[RAG] Extracted ${text.length} characters from ${filename}`);
+
+  if (text.length < 100) {
+    console.warn(`[RAG] Warning: Extracted text is very short (${text.length} chars). First 200 chars: ${text.substring(0, 200)}`);
+  } else {
+    console.log(`[RAG] Text preview (first 200 chars): ${text.substring(0, 200)}...`);
+  }
+
   const chunks = chunkText(text);
   documentStore.set(String(userId), { chunks, filename });
   console.log(`[RAG] Ingested ${chunks.length} chunks for user ${userId} (${filename})`);
+  if (chunks.length > 0) {
+    console.log(`[RAG] First chunk preview: ${chunks[0].substring(0, 150)}...`);
+  }
   return chunks.length;
 }
 
@@ -84,17 +100,22 @@ export function getRAGContext(userId, query) {
   const store = documentStore.get(String(userId));
   if (!store) return null;
 
+  console.log(`[RAG] Retrieving context for query: "${query}" (${store.chunks.length} total chunks)`);
+
   if (store.chunks.length <= 20) {
+    console.log(`[RAG] Returning all chunks (small document, ${store.chunks.length} chunks)`);
     return store.chunks.join("\n\n---\n\n");
   }
 
   const summaryKeywords = ["summarize", "summary", "overview", "brief", "describe", "what is", "what does", "tell me about", "explain"];
   const isSummary = summaryKeywords.some(k => query.toLowerCase().includes(k));
   if (isSummary) {
+    console.log(`[RAG] Summary query detected, returning all ${store.chunks.length} chunks`);
     return store.chunks.join("\n\n---\n\n");
   }
 
   const topChunks = retrieveTopChunks(query, store.chunks, 8);
+  console.log(`[RAG] Keyword search: returning top 8 chunks`);
   return topChunks.join("\n\n---\n\n");
 }
 

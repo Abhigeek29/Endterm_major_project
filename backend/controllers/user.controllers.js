@@ -205,15 +205,39 @@ Answer:`;
     }
     if (!type || typeof type !== "string") type = "general";
 
-    // Keyword override
+    // ─── SMART PATTERN OVERRIDE ─────────────────────────────────────────────────
     const lowerCommand = command.toLowerCase();
-    if (lowerCommand.includes("youtube")) type = "youtube-search";
-    else if (lowerCommand.includes("google")) type = "google-search";
-    else if (lowerCommand.includes("facebook")) type = "facebook-open";
-    else if (lowerCommand.includes("instagram")) type = "instagram-open";
-    else if (lowerCommand.includes("linkedin")) type = "linkedin-open";
-    else if (lowerCommand.includes("calculator") || lowerCommand.includes("calculate")) type = "calculator-open";
-    else if (lowerCommand.includes("weather")) type = "weather-show";
+
+    // Time/Date queries - highest priority
+    if (lowerCommand.match(/\b(what time|current time|time is|tell.*time)\b/)) {
+      type = "get-time";
+    } else if (lowerCommand.match(/\b(what.*date|current date|today.*date|date is)\b/)) {
+      type = "get-date";
+    } else if (lowerCommand.match(/\b(what day|which day|today|day is)\b/) && !lowerCommand.includes("birthday")) {
+      type = "get-day";
+    }
+    // Math calculations
+    else if (lowerCommand.match(/\b(\d+\s*[\+\-\*x×÷\/]\s*\d+|calculate|multiply|divide|times|plus|minus)\b/)) {
+      type = "calculator-open";
+    }
+    // Weather queries
+    else if (lowerCommand.match(/\b(weather|temperature|forecast|climate)\b/)) {
+      type = "weather-show";
+    }
+    // Navigation - only if explicitly mentioned
+    else if (lowerCommand.includes("youtube") && lowerCommand.match(/\b(search|find|look for)\b/)) {
+      type = "youtube-search";
+    } else if (lowerCommand.includes("youtube") && lowerCommand.match(/\b(open)\b/)) {
+      type = "youtube-play";
+    } else if (lowerCommand.includes("google") && lowerCommand.match(/\b(search)\b/)) {
+      type = "google-search";
+    } else if (lowerCommand.includes("facebook")) {
+      type = "facebook-open";
+    } else if (lowerCommand.includes("instagram")) {
+      type = "instagram-open";
+    } else if (lowerCommand.includes("linkedin")) {
+      type = "linkedin-open";
+    }
 
     // Store reply
     const safeResponse = gemResult.response || "";
@@ -223,11 +247,47 @@ Answer:`;
       await user.save();
     }
 
-    // Time/date/day/month shortcuts
-    if (type === "get-time") return res.json({ type, userInput: gemResult.userInput, response: `Current time is ${moment().format("hh:mm A")}` });
-    if (type === "get-date") return res.json({ type, userInput: gemResult.userInput, response: `Current date is ${moment().format("YYYY-MM-DD")}` });
-    if (type === "get-day") return res.json({ type, userInput: gemResult.userInput, response: `Today is ${moment().format("dddd")}` });
-    if (type === "get-month") return res.json({ type, userInput: gemResult.userInput, response: `This month is ${moment().format("MMMM")}` });
+    // ─── DIRECT HANDLERS FOR COMMON QUERIES ──────────────────────────────────────
+
+    // Time/date/day/month - provide actual values
+    if (type === "get-time") {
+      return res.json({ type, userInput: command, response: `The current time is ${moment().format("h:mm A")}` });
+    }
+    if (type === "get-date") {
+      return res.json({ type, userInput: command, response: `Today's date is ${moment().format("MMMM Do, YYYY")}` });
+    }
+    if (type === "get-day") {
+      return res.json({ type, userInput: command, response: `Today is ${moment().format("dddd")}` });
+    }
+    if (type === "get-month") {
+      return res.json({ type, userInput: command, response: `This month is ${moment().format("MMMM")}` });
+    }
+
+    // Calculator - try to evaluate simple math
+    if (type === "calculator-open") {
+      const mathMatch = command.match(/(\d+)\s*(times|x|×|\*|multiplied by)\s*(\d+)/i);
+      if (mathMatch) {
+        const result = parseInt(mathMatch[1]) * parseInt(mathMatch[3]);
+        return res.json({ type, userInput: command, response: `The result is ${result}` });
+      }
+      const addMatch = command.match(/(\d+)\s*(plus|\+|add)\s*(\d+)/i);
+      if (addMatch) {
+        const result = parseInt(addMatch[1]) + parseInt(addMatch[3]);
+        return res.json({ type, userInput: command, response: `The result is ${result}` });
+      }
+      const subMatch = command.match(/(\d+)\s*(minus|\-|subtract)\s*(\d+)/i);
+      if (subMatch) {
+        const result = parseInt(subMatch[1]) - parseInt(subMatch[3]);
+        return res.json({ type, userInput: command, response: `The result is ${result}` });
+      }
+      const divMatch = command.match(/(\d+)\s*(divided by|÷|\/)\s*(\d+)/i);
+      if (divMatch) {
+        const result = parseInt(divMatch[1]) / parseInt(divMatch[3]);
+        return res.json({ type, userInput: command, response: `The result is ${result}` });
+      }
+      // Fallback to AI if pattern doesn't match
+      return res.json({ type, userInput: command, response: gemResult.response || "I can help with calculations. Please specify the numbers clearly." });
+    }
 
     return res.json({ type, userInput: gemResult.userInput, response: gemResult.response });
   } catch (error) {

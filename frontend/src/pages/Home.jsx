@@ -34,6 +34,10 @@ function Home() {
   const recognitionRef = useRef(null)
   const [ham, setHam] = useState(false)
   const isRecognizingRef = useRef(false)
+  const restartAttemptRef = useRef(0)
+  const lastRestartTimeRef = useRef(0)
+  const ragEnabledRef = useRef(false) // Use ref to avoid closure issues
+  const localHasDocRef = useRef(false)
   const synth = window.speechSynthesis
 
   // ── RAG state ─────────────────────────────────────────────────────────────
@@ -53,7 +57,20 @@ function Home() {
 
   // ── Sync RAG doc info from context ────────────────────────────────────────
   useEffect(() => {
-    if (hasDocument) { setLocalHasDoc(true); setLocalDocName(documentName); }
+    if (hasDocument) {
+      setLocalHasDoc(true);
+      setLocalDocName(documentName);
+      setRagEnabled(true); // Auto-enable RAG when document is detected
+      ragEnabledRef.current = true; // Update ref for recognition callback
+      localHasDocRef.current = true;
+      console.log("📄 Document detected from context, RAG enabled:", documentName);
+    } else {
+      setLocalHasDoc(false);
+      setLocalDocName(null);
+      setRagEnabled(false);
+      ragEnabledRef.current = false;
+      localHasDocRef.current = false;
+    }
   }, [hasDocument, documentName])
 
   // ── Mic hardware check on mount ───────────────────────────────────────────
@@ -123,60 +140,129 @@ function Home() {
 
   const speak = (text) => {
     const utterence = new SpeechSynthesisUtterance(text)
-    utterence.lang = 'hi-IN';
+    utterence.lang = 'en-US'; // Use English for better clarity
+    utterence.rate = 0.95; // Slightly slower for clarity
+    utterence.pitch = 1.0;
+    utterence.volume = 1.0;
+
     const voices = window.speechSynthesis.getVoices()
-    const hindiVoice = voices.find(v => v.lang === 'hi-IN');
-    if (hindiVoice) utterence.voice = hindiVoice;
+    const englishVoice = voices.find(v => v.lang.startsWith('en-'));
+    if (englishVoice) utterence.voice = englishVoice;
 
     isSpeakingRef.current = true
+    console.log("🔊 Speaking:", text.substring(0, 100) + (text.length > 100 ? "..." : ""));
+
     utterence.onend = () => {
+      console.log("✅ Speech finished");
       setAiText("");
       isSpeakingRef.current = false;
       setTimeout(() => { startRecognition(); }, 800);
     }
+
+    utterence.onerror = (event) => {
+      console.error("❌ Speech error:", event.error);
+      isSpeakingRef.current = false;
+      setTimeout(() => { startRecognition(); }, 800);
+    }
+
     synth.cancel();
     synth.speak(utterence);
   }
 
   const handleCommand = (data, originalInput = "") => {
     const { type, userInput, response } = data;
-    console.log("EXECUTING TYPE:", type);
-    // const combined = ((userInput || "") + " " + (originalInput || "")).toLowerCase();
-    // RAG/general answers — just speak, don't navigate
-    if (type === "rag-answer" || type === "general") return;
-
     const combined = ((userInput || "") + " " + (originalInput || "")).toLowerCase();
 
-    if (type === 'google-search' || combined.includes("google")) {
+    console.log("EXECUTING TYPE:", type, "| Input:", combined);
+
+    // ─── PATTERN OVERRIDE: Detect misclassified queries ───────────────────────
+
+    // Time/Date queries - override backend if detected
+    const timePatterns = /\b(time|what time|current time|tell.*time)\b/i;
+    const datePatterns = /\b(date|what.*date|today.*date|current date)\b/i;
+    const dayPatterns = /\b(day|what day|today|which day)\b/i;
+
+    if (timePatterns.test(combined)) {
+      console.log("🕐 Override: Time query detected - letting AI answer");
+      return; // Let AI speak the time
+    }
+    if (datePatterns.test(combined)) {
+      console.log("📅 Override: Date query detected - letting AI answer");
+      return;
+    }
+    if (dayPatterns.test(combined)) {
+      console.log("📆 Override: Day query detected - letting AI answer");
+      return;
+    }
+
+    // Math/Calculation queries - override backend if detected
+    const mathPatterns = /\b(\d+\s*[\+\-\*x×÷\/]\s*\d+|calculate|multiply|divide|add|subtract|plus|minus|times)\b/i;
+    if (mathPatterns.test(combined)) {
+      console.log("🧮 Override: Math query detected - letting AI calculate");
+      return; // Let AI do the math
+    }
+
+    // Weather queries - override backend if detected
+    const weatherPatterns = /\b(weather|temperature|forecast|hot|cold|rain|sunny)\b/i;
+    if (weatherPatterns.test(combined)) {
+      console.log("🌤️ Override: Weather query detected - letting AI answer");
+      return;
+    }
+
+    // ─── Let AI handle these type classifications ─────────────────────────────
+    const aiHandledTypes = [
+      "rag-answer",
+      "general",
+      "weather-show",
+      "calculator-open",
+      "get-time",
+      "get-date",
+      "get-day",
+      "get-month"
+    ];
+
+    if (aiHandledTypes.includes(type)) {
+      console.log("✅ AI handling:", type, "- no navigation");
+      return; // Let the AI response be spoken, don't open browser
+    }
+
+    // ─── Explicit navigation commands ─────────────────────────────────────────
+
+    // Google Search - must explicitly say "search google" or "google search"
+    if (type === 'google-search' || (combined.includes("google") && combined.includes("search"))) {
       const query = encodeURIComponent(userInput || chatInput);
+      console.log("🔍 Opening Google search:", query);
       window.location.href = `https://www.google.com/search?q=${query}`;
       return;
     }
-    if (type === 'youtube-search' || type === 'youtube-play' || combined.includes("youtube")) {
+
+    // YouTube - must explicitly say "youtube" or "search youtube"
+    if ((type === 'youtube-search' || type === 'youtube-play') && combined.includes("youtube")) {
       const query = encodeURIComponent(userInput || chatInput);
+      console.log("📺 Opening YouTube search:", query);
       window.location.href = `https://www.youtube.com/results?search_query=${query}`;
       return;
     }
-    if (type === "facebook-open" || combined.includes("facebook")) {
+
+    // Social media - open homepage
+    if (type === "facebook-open" || (combined.includes("facebook") && (combined.includes("open") || combined.includes("go to")))) {
+      console.log("📘 Opening Facebook");
       window.open(`https://www.facebook.com/`, '_blank');
       return;
     }
-    if (type === "instagram-open" || combined.includes("instagram")) {
+    if (type === "instagram-open" || (combined.includes("instagram") && (combined.includes("open") || combined.includes("go to")))) {
+      console.log("📷 Opening Instagram");
       window.open(`https://www.instagram.com/`, '_blank');
       return;
     }
-    if (type === "linkedin-open" || combined.includes("linkedin")) {
+    if (type === "linkedin-open" || (combined.includes("linkedin") && (combined.includes("open") || combined.includes("go to")))) {
+      console.log("💼 Opening LinkedIn");
       window.open(`https://www.linkedin.com/`, '_blank');
       return;
     }
-    if (type === 'calculator-open' || combined.includes("calculator")) {
-      window.open(`https://www.google.com/search?q=calculator`, '_blank');
-      return;
-    }
-    if (type === "weather-show" || combined.includes("weather")) {
-      window.open(`https://www.google.com/search?q=weather`, '_blank');
-      return;
-    }
+
+    // Default: Let AI handle everything else
+    console.log("ℹ️ No navigation match - AI will handle:", type);
   }
 
   // ── RAG document upload ────────────────────────────────────────────────────
@@ -189,9 +275,13 @@ function Home() {
       await uploadDocument(file);
       setLocalHasDoc(true);
       setLocalDocName(file.name);
-      setRagEnabled(true);
-      setUploadStatus(`✅ "${file.name}" ready`);
+      setRagEnabled(true); // Auto-enable RAG after upload
+      ragEnabledRef.current = true; // Update ref for recognition callback
+      localHasDocRef.current = true;
+      setUploadStatus(`✅ "${file.name}" ready - RAG enabled`);
+      console.log("📄 PDF uploaded and RAG auto-enabled:", file.name);
     } catch (err) {
+      console.error("Upload error:", err);
       setUploadStatus("❌ Upload failed. Try again.");
     } finally {
       setUploading(false);
@@ -211,15 +301,16 @@ function Home() {
   const sendMessage = async () => {
     if (!chatInput.trim()) return;
     const userMsg = { sender: "user", text: chatInput };
+    const messageCopy = chatInput; // Save before clearing
     setChatHistory((prev) => [...prev, userMsg]);
+    setChatInput(""); // Clear input immediately after sending
     try {
-      console.log("Sending:", chatInput);
-      const data = await getGeminiResponse(chatInput, ragEnabled && localHasDoc);
+      console.log("Sending:", messageCopy);
+      const data = await getGeminiResponse(messageCopy, ragEnabled && localHasDoc);
       console.log("AI RESPONSE:", data);
       const botMsg = { sender: "bot", text: data.response };
       setChatHistory((prev) => [...prev, botMsg]);
-      handleCommand(data, chatInput);
-      setChatInput("");
+      handleCommand(data, messageCopy);
     } catch (error) {
       console.error("Chat error:", error);
     }
@@ -236,7 +327,8 @@ function Home() {
     const recognition = new SpeechRecognition();
     recognition.continuous = true;
     recognition.lang = 'en-US';
-    recognition.interimResults = false;
+    recognition.interimResults = true; // Enable interim results to debug mic input
+    recognition.maxAlternatives = 1;
     recognitionRef.current = recognition;
 
     let isMounted = true;
@@ -244,10 +336,12 @@ function Home() {
     const startTimeout = setTimeout(() => {
       if (isMounted && mode === "voice" && !isSpeakingRef.current && !isRecognizingRef.current) {
         try {
+          console.log("🎙️ Starting initial voice recognition...");
           recognition.start();
-          console.log("Recognition requested to start");
         } catch (e) {
-          if (e.name !== "InvalidStateError") console.error(e);
+          if (e.name !== "InvalidStateError") {
+            console.error("❌ Initial start error:", e);
+          }
         }
       }
     }, 1000);
@@ -256,74 +350,197 @@ function Home() {
       isRecognizingRef.current = true;
       setListening(true);
       setMicError(null); // clear any previous error — mic is working
+      restartAttemptRef.current = 0; // reset restart counter on successful start
+      console.log("✅ Recognition started successfully");
     };
 
     recognition.onend = () => {
+      console.log("🔴 Recognition ended");
       isRecognizingRef.current = false;
       setListening(false);
-      if (mode === "chat") return;
-      if (isMounted && !isSpeakingRef.current) {
-        setTimeout(() => {
-          if (isMounted && mode === "voice") {
-            try {
-              recognition.start();
-              console.log("Recognition restarted");
-            } catch (e) {
-              if (e.name !== "InvalidStateError") console.error(e);
-            }
-          }
-        }, 1000);
+
+      // Don't restart if mode changed or component unmounting
+      if (!isMounted || mode === "chat") {
+        console.log("⏸️ Not restarting (mode changed or unmounting)");
+        return;
       }
+
+      // Don't restart while assistant is speaking
+      if (isSpeakingRef.current) {
+        console.log("⏸️ Not restarting (assistant is speaking)");
+        return;
+      }
+
+      // Prevent restart spam with cooldown + max attempts
+      const now = Date.now();
+      if (now - lastRestartTimeRef.current < 2000) {
+        restartAttemptRef.current++;
+        if (restartAttemptRef.current > 3) {
+          console.warn("⚠️ Too many restart attempts, pausing...");
+          setTimeout(() => { restartAttemptRef.current = 0; }, 5000);
+          return;
+        }
+      } else {
+        restartAttemptRef.current = 0;
+      }
+
+      lastRestartTimeRef.current = now;
+
+      setTimeout(() => {
+        if (isMounted && mode === "voice" && !isSpeakingRef.current) {
+          try {
+            recognition.start();
+            console.log("🔄 Recognition restarted from onend");
+          } catch (e) {
+            if (e.name !== "InvalidStateError") console.error("Restart error:", e);
+          }
+        }
+      }, 1500);
     };
 
     recognition.onerror = (event) => {
-      console.warn("Recognition error:", event.error);
+      console.warn("⚠️ Recognition error:", event.error);
       isRecognizingRef.current = false;
       setListening(false);
 
-      // Classify hardware vs internal errors
+      // Fatal errors - stop recognition, show error, don't restart
       if (event.error === "not-allowed") {
         setMicError("Microphone permission denied. Please allow access and refresh.");
         setShowDevicePicker(true);
         return;
       }
-      if (event.error === "no-speech") {
-        // Non-fatal — just restart
-      } else if (event.error === "audio-capture" || event.error === "device-not-found") {
+      if (event.error === "audio-capture" || event.error === "device-not-found") {
         setMicError("No microphone detected. Please connect a microphone or select a different device.");
         setShowDevicePicker(true);
         getAudioInputDevices().then(setAudioDevices);
         return;
-      } else if (event.error === "network") {
-        setMicError("Network error during speech recognition. Check your internet connection.");
       }
 
-      if (event.error !== "aborted" && isMounted && !isSpeakingRef.current && mode === "voice") {
-        setTimeout(() => {
-          if (isMounted) {
-            try {
-              recognition.start();
-              console.log("Recognition restarted after error");
-            } catch (e) {
-              if (e.name !== "InvalidStateError") console.error(e);
-            }
-          }
-        }, 1000);
+      // Network errors - show warning but allow retry
+      if (event.error === "network") {
+        console.error("❌ Network error during speech recognition");
+        // Don't set permanent error, allow restart to retry
       }
+
+      // No-speech and aborted are normal, don't spam restarts
+      if (event.error === "no-speech") {
+        console.log("🔇 No speech detected, will restart passively");
+        // Let onend handle restart naturally
+        return;
+      }
+
+      if (event.error === "aborted") {
+        console.log("⏹️ Recognition aborted (normal stop)");
+        return;
+      }
+
+      // For other errors, attempt restart with rate limiting
+      if (!isMounted || mode === "chat" || isSpeakingRef.current) {
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastRestartTimeRef.current < 2000) {
+        restartAttemptRef.current++;
+        if (restartAttemptRef.current > 3) {
+          console.warn("⚠️ Too many error restarts, backing off...");
+          return;
+        }
+      }
+
+      lastRestartTimeRef.current = now;
+
+      setTimeout(() => {
+        if (isMounted && mode === "voice" && !isSpeakingRef.current) {
+          try {
+            recognition.start();
+            console.log("🔄 Recognition restarted after error:", event.error);
+          } catch (e) {
+            if (e.name !== "InvalidStateError") console.error("Restart error:", e);
+          }
+        }
+      }, 1500);
     };
 
     recognition.onresult = async (e) => {
-      const transcript = e.results[e.results.length - 1][0].transcript.trim();
-      if (transcript.toLowerCase().includes(userData.assistantName.toLowerCase())) {
-        setAiText("");
-        setUserText(transcript);
+      const result = e.results[e.results.length - 1];
+      const transcript = result[0].transcript.trim();
+      const confidence = result[0].confidence;
+      const isFinal = result.isFinal;
+
+      // Log ALL speech detection (interim and final)
+      if (!isFinal) {
+        console.log("🔊 [INTERIM] Hearing:", transcript);
+        return; // Don't process interim results, just show we're hearing
+      }
+
+      console.log("🎤 [FINAL] Transcript:", transcript, `(confidence: ${(confidence * 100).toFixed(1)}%)`);
+
+      // More flexible wake-word detection
+      const assistantNameLower = userData.assistantName.toLowerCase();
+      const transcriptLower = transcript.toLowerCase();
+
+      // Auto-accept patterns (no wake word needed)
+      const mathPattern = /\b(\d+\s*[\+\-\*x×÷\/]\s*\d+|calculate|multiply|divide|times|plus|minus|add|subtract)/i;
+      const timePattern = /\b(time|date|day|weather|temperature)/i;
+      const commandPattern = /\b(open|search|tell|what|how|show|summarize)/i;
+
+      const isMathQuery = mathPattern.test(transcriptLower);
+      const isTimeQuery = timePattern.test(transcriptLower);
+      const isCommandQuery = commandPattern.test(transcriptLower);
+
+      // Check if transcript contains assistant name OR common wake phrases OR auto-accept patterns
+      const hasWakeWord =
+        transcriptLower.includes(assistantNameLower) ||
+        transcriptLower.startsWith("hey ") ||
+        transcriptLower.startsWith("ok ") ||
+        transcriptLower.startsWith("hello ") ||
+        isMathQuery ||
+        isTimeQuery ||
+        isCommandQuery ||
+        transcript.length > 10; // Allow longer commands through even without wake word
+
+      if (!hasWakeWord) {
+        console.log("⏭️ Skipping (no wake word or too short):", transcript);
+        return;
+      }
+
+      console.log("✅ Accepted:", {
+        hasMath: isMathQuery,
+        hasTime: isTimeQuery,
+        hasCommand: isCommandQuery,
+        hasWake: transcriptLower.includes(assistantNameLower)
+      });
+
+      console.log("✅ Processing command:", transcript);
+      setAiText("");
+      setUserText(transcript);
+
+      // Stop recognition before processing
+      try {
         recognition.stop();
-        isRecognizingRef.current = false;
-        setListening(false);
-        const data = await getGeminiResponse(transcript, ragEnabled && localHasDoc);
-        handleCommand(data);
+      } catch (e) {
+        console.warn("Stop error:", e);
+      }
+      isRecognizingRef.current = false;
+      setListening(false);
+
+      try {
+        // Use refs to avoid closure issues in recognition callback
+        const useRAG = ragEnabledRef.current && localHasDocRef.current;
+        console.log(`📤 Sending to backend | RAG: ${useRAG ? '✅ Enabled' : '❌ Disabled'} | Doc: ${localDocName || 'none'}`);
+        console.log(`   Refs: ragEnabledRef=${ragEnabledRef.current}, localHasDocRef=${localHasDocRef.current}`);
+        console.log(`   State: ragEnabled=${ragEnabled}, localHasDoc=${localHasDoc}, hasDocument=${hasDocument}`);
+        const data = await getGeminiResponse(transcript, useRAG);
+        console.log("🤖 AI Response:", data.response);
+        console.log("📊 Response type:", data.type);
+        handleCommand(data, transcript);
         setAiText(data.response);
         speak(data.response);
+      } catch (error) {
+        console.error("❌ Error processing command:", error);
+        setAiText("Sorry, I encountered an error.");
+      } finally {
         setUserText("");
       }
     };
@@ -486,6 +703,14 @@ function Home() {
         <img src={userData?.assistantImage} alt="" className='h-full object-cover' />
       </div>
       <h1 className='text-white text-[18px] font-semibold'>I'm {userData?.assistantName}</h1>
+
+      {/* RAG Status Indicator */}
+      {mode === "voice" && localHasDoc && (
+        <div className={`px-4 py-2 rounded-full text-[14px] font-semibold ${ragEnabled ? 'bg-green-600 text-white' : 'bg-yellow-600 text-black'}`}>
+          {ragEnabled ? '📄 Document Mode Active' : '📄 Document Available (Toggle to use)'}
+        </div>
+      )}
+
       {!aiText && <img src={userImg} alt="" className='w-[200px]' />}
       {aiText && <img src={aiImg} alt="" className='w-[200px]' />}
       <h1 className='text-white text-[18px] font-semibold text-wrap'>{userText ? userText : aiText ? aiText : null}</h1>
