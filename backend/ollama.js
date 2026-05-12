@@ -67,7 +67,7 @@ User: ${command}
     let parsed;
 
 try {
-  // 🔥 EXTRACT JSON FROM RESPONSE
+  //  EXTRACT JSON FROM RESPONSE
   const jsonMatch = raw.match(/\{[^}]*\}/);
 
   if (jsonMatch) {
@@ -79,20 +79,20 @@ try {
 } catch (err) {
   console.log("❌ JSON PARSE FAILED:", raw);
 
-  // 🔥 SMART FALLBACK INTENT DETECTION
+  //  SMART FALLBACK INTENT DETECTION
 const lowerRaw = raw.toLowerCase();
 const lowerCommand = command.toLowerCase();
 
 let detectedType = "general";
 
-// 🔥 CHECK MODEL OUTPUT
+//  CHECK MODEL OUTPUT
 if (lowerRaw.includes("youtube")) {
   detectedType = "youtube-search";
 } else if (lowerRaw.includes("google")) {
   detectedType = "google-search";
 }
 
-// 🔥 FALLBACK TO USER COMMAND (CRITICAL)
+//  FALLBACK TO USER COMMAND (CRITICAL)
 else if (lowerCommand.includes("youtube")) {
   detectedType = "youtube-search";
 } else if (lowerCommand.includes("google")) {
@@ -111,7 +111,7 @@ parsed = {
   } catch (error) {
     console.log("OLLAMA ERROR:", error);
 
-    throw error; // 🔥 IMPORTANT (for fallback)
+    throw error; //  IMPORTANT (for fallback)
   }
 };
 

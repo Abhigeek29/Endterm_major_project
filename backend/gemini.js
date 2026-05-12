@@ -19,16 +19,16 @@ User: ${command}
 
     // const apiUrl = process.env.GEMINI_API_URL;
 
-// // 🔥 TEMP AI WITH PROPER CONTEXT HANDLING
+// //  TEMP AI WITH PROPER CONTEXT HANDLING
 
 // let responseText = "Got it.";
 
 // const lower = command.toLowerCase();
 
-// // 🔥 Extract ONLY current question (last line)
+// //  Extract ONLY current question (last line)
 // const currentLine = command.split("Current question:").pop().trim();
 
-// // 🔥 1. Handle name question
+// // 1. Handle name question
 // if (currentLine.includes("what is my name")) {
 //   const prevNameMatch = command.match(/my name is (\w+)/i);
 
@@ -39,7 +39,7 @@ User: ${command}
 //   }
 // }
 
-// // 🔥 2. Handle introduction (ONLY if current line has it)
+// //  2. Handle introduction (ONLY if current line has it)
 // else if (/my name is (\w+)/i.test(currentLine)) {
 //   const nameMatch = currentLine.match(/my name is (\w+)/i);
 //   responseText = `Nice to meet you, ${nameMatch[1]}`;
