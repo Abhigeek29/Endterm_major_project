@@ -10,7 +10,7 @@ import userImg from "../assets/user.gif"
 // ─── Microphone device check ──────────────────────────────────────────────────
 async function getAudioInputDevices() {
   try {
-    // Need at least a temporary permission request to enumerate labels
+    // Need at least a temporary permission request 
     const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     tempStream.getTracks().forEach(t => t.stop());
     const devices = await navigator.mediaDevices.enumerateDevices();

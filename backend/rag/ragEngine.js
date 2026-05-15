@@ -15,11 +15,9 @@ async function extractText(filePath, mimetype) {
   if (mimetype === "application/pdf" || ext === ".pdf") {
     try {
       const buffer = fs.readFileSync(filePath);
-      // pdf-parse v2 API: create parser with data, then call getText()
-      const parser = new PDFParse({ data: buffer });
-      const result = await parser.getText();
-      const extractedText = result.text || "";
-      console.log(`[RAG] PDF extracted ${extractedText.length} chars, ${result.numpages} pages from ${path.basename(filePath)}`);
+      const data = await PDFParse(buffer);
+      const extractedText = data.text || "";
+      console.log(`[RAG] PDF extracted ${extractedText.length} chars, ${data.numpages} pages from ${path.basename(filePath)}`);
       if (extractedText.length < 50) {
         console.warn(`[RAG] Warning: PDF extraction yielded very short text (${extractedText.length} chars)`);
       }
